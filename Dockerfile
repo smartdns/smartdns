@@ -2,9 +2,11 @@ FROM ubuntu:latest AS smartdns-builder
 LABEL previous-stage=smartdns-builder
 
 # prepare builder
+# The Linux package bundles the builder's glibc and loader into the runtime image.
 ARG OPENSSL_VER=3.5.4
 ARG NODE_VERSION=20.x
 RUN apt update && \
+    apt-get install -y --only-upgrade libc6 libc-bin && \
     apt install -y binutils perl curl make gcc clang wget unzip ca-certificates && \
     update-ca-certificates && \
     curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION} | bash - && \
