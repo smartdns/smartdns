@@ -40,62 +40,77 @@ static int _dns_client_quic_bio_recvmmsg(BIO *bio, BIO_MSG *msg, size_t stride, 
 										 size_t *msgs_processed)
 {
 	struct dns_server_info *server_info = NULL;
-	int total_len = 0;
-	int len = 0;
 	struct sockaddr_storage from;
-	socklen_t from_len = sizeof(from);
+	socklen_t from_len = 0;
+	int len = 0;
 
+	*msgs_processed = 0;
 	server_info = (struct dns_server_info *)BIO_get_data(bio);
 	if (server_info == NULL) {
-		tlog(TLOG_ERROR, "server info is null, %s", server_info->ip);
+		tlog(TLOG_ERROR, "server info is null.");
+		ERR_raise(ERR_LIB_BIO, BIO_R_UNINITIALIZED);
 		return 0;
 	}
 
-	*msgs_processed = 0;
 	for (size_t i = 0; i < num_msg; i++) {
+		from_len = sizeof(from);
 		len = proxy_conn_recvfrom(server_info->proxy, msg[i].data, msg[i].data_len, 0, (struct sockaddr *)&from,
 								  &from_len);
 		if (len < 0) {
-			if (*msgs_processed == 0) {
-				ERR_raise(ERR_LIB_SYS, errno);
-				total_len = 0;
+			int err = errno;
+			if (err == EAGAIN || err == EWOULDBLOCK) {
+				ERR_raise(ERR_LIB_BIO, BIO_R_NON_FATAL);
+				return 0;
 			}
 
-			if (errno == EAGAIN || errno == EWOULDBLOCK) {
-				break;
-			}
-
-			if (errno == EPIPE || errno == ECONNRESET) {
+			if (err == EPIPE || err == ECONNRESET) {
 				/* Ignore broken pipe and connection reset errors */
 				tlog(TLOG_DEBUG, "recvmsg broken pipe or connection reset, %s", server_info->ip);
-				return total_len;
+			} else {
+				tlog(TLOG_ERROR, "recvmsg failed, %s", strerror(err));
 			}
 
-			tlog(TLOG_ERROR, "recvmsg failed, %s", strerror(errno));
+			ERR_raise(ERR_LIB_SYS, err);
 			return 0;
 		}
 
+		if (msg[i].local != NULL) {
+			BIO_ADDR_clear(msg[i].local);
+		}
+
+		if (msg[i].peer != NULL) {
+			if (from.ss_family == AF_INET) {
+				struct sockaddr_in *sin = (struct sockaddr_in *)&from;
+				BIO_ADDR_rawmake(msg[i].peer, AF_INET, &sin->sin_addr, sizeof(sin->sin_addr), sin->sin_port);
+			} else if (from.ss_family == AF_INET6) {
+				struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&from;
+				BIO_ADDR_rawmake(msg[i].peer, AF_INET6, &sin6->sin6_addr, sizeof(sin6->sin6_addr),
+								 sin6->sin6_port);
+			} else {
+				BIO_ADDR_clear(msg[i].peer);
+			}
+		}
+
 		msg[i].data_len = len;
-		total_len += len;
 		*msgs_processed += 1;
 	}
 
-	return total_len;
+	return 1;
 }
 
 static int _dns_client_quic_bio_sendmmsg(BIO *bio, BIO_MSG *msg, size_t stride, size_t num_msg, uint64_t flags,
 										 size_t *msgs_processed)
 {
 	struct dns_server_info *server_info = NULL;
-	int total_len = 0;
-	int len = 0;
 	const struct sockaddr *addr = NULL;
 	socklen_t addrlen = 0;
+	int len = 0;
 
 	*msgs_processed = 0;
 	server_info = (struct dns_server_info *)BIO_get_data(bio);
 	if (server_info == NULL) {
-		tlog(TLOG_ERROR, "server info is null, %s", server_info->ip);
+		tlog(TLOG_ERROR, "server info is null.");
+		ERR_raise(ERR_LIB_BIO, BIO_R_UNINITIALIZED);
 		return 0;
 	}
 
@@ -104,30 +119,28 @@ static int _dns_client_quic_bio_sendmmsg(BIO *bio, BIO_MSG *msg, size_t stride, 
 	for (size_t i = 0; i < num_msg; i++) {
 		len = proxy_conn_sendto(server_info->proxy, msg[i].data, msg[i].data_len, 0, addr, addrlen);
 		if (len < 0) {
-			if (*msgs_processed == 0) {
-				ERR_raise(ERR_LIB_SYS, errno);
-				total_len = 0;
+			int err = errno;
+			if (err == EAGAIN || err == EWOULDBLOCK) {
+				ERR_raise(ERR_LIB_BIO, BIO_R_NON_FATAL);
+				return 0;
 			}
 
-			if (errno == EAGAIN || errno == EWOULDBLOCK) {
-				break;
-			}
-
-			if (errno == EPIPE || errno == ECONNRESET) {
+			if (err == EPIPE || err == ECONNRESET) {
 				/* Ignore broken pipe and connection reset errors */
 				tlog(TLOG_DEBUG, "sendmsg broken pipe or connection reset, %s", server_info->ip);
-				return total_len;
+			} else {
+				tlog(TLOG_ERROR, "sendmsg failed, %s", strerror(err));
 			}
 
-			tlog(TLOG_ERROR, "sendmsg failed, %s", strerror(errno));
+			ERR_raise(ERR_LIB_SYS, err);
 			return 0;
 		}
 
-		total_len += len;
+		msg[i].data_len = len;
 		*msgs_processed += 1;
 	}
 
-	return total_len;
+	return 1;
 }
 
 static long _dns_client_quic_bio_ctrl(BIO *bio, int cmd, long num, void *ptr)
@@ -143,6 +156,11 @@ static long _dns_client_quic_bio_ctrl(BIO *bio, int cmd, long num, void *ptr)
 
 	switch (cmd) {
 	case BIO_CTRL_DGRAM_GET_MTU:
+	case BIO_CTRL_DGRAM_GET_FALLBACK_MTU:
+		ret = 1200;
+		break;
+	case BIO_CTRL_FLUSH:
+		ret = 1;
 		break;
 	default:
 		break;
@@ -277,6 +295,10 @@ int _dns_client_create_socket_quic(struct dns_server_info *server_info, const ch
 
 	SSL_set_blocking_mode(ssl, 0);
 	SSL_set_default_stream_mode(ssl, SSL_DEFAULT_STREAM_MODE_NONE);
+	if (server_info->type == DNS_SERVER_QUIC) {
+		/* RFC 9250 section 4.3.3: server-initiated or unidirectional streams are fatal. */
+		SSL_set_incoming_stream_policy(ssl, SSL_INCOMING_STREAM_POLICY_REJECT, DOQ_PROTOCOL_ERROR);
+	}
 	if (_dns_client_setup_quic_ssl_bio(server_info, ssl, fd, proxy) != 0) {
 		tlog(TLOG_ERROR, "ssl set fd failed.");
 		goto errout;
@@ -324,6 +346,7 @@ int _dns_client_create_socket_quic(struct dns_server_info *server_info, const ch
 	server_info->fd = fd;
 	server_info->ssl = ssl;
 	server_info->ssl_write_len = -1;
+	server_info->quic_error_code = DOQ_NO_ERROR;
 	server_info->status = DNS_SERVER_STATUS_CONNECTING;
 	server_info->proxy = proxy;
 
@@ -370,6 +393,44 @@ errout:
 }
 
 #if defined(OSSL_QUIC1_VERSION) && !defined (OPENSSL_NO_QUIC)
+static int _dns_client_process_recv_quic(struct dns_server_info *server_info, struct dns_conn_stream *conn_stream)
+{
+	int msg_len = 0;
+	unsigned short msg_id = 0;
+	unsigned short qid = 0;
+
+	if (conn_stream->query == NULL || conn_stream->recv_buff.len < 2) {
+		tlog(TLOG_DEBUG, "quic response from %s is incomplete.", server_info->ip);
+		goto errout;
+	}
+
+	msg_len = ntohs(*((unsigned short *)(conn_stream->recv_buff.data)));
+	if (msg_len < 12 || msg_len > DNS_TCP_BUFFER - 2 || conn_stream->recv_buff.len - 2 != msg_len) {
+		tlog(TLOG_DEBUG, "quic response length is invalid, server: %s, msg_len: %d, recv_len: %d", server_info->ip,
+			 msg_len, conn_stream->recv_buff.len - 2);
+		goto errout;
+	}
+
+	/* RFC 9250 section 4.2.1/4.3.3: DNS Message ID MUST be zero in DoQ. */
+	msg_id = ntohs(*((unsigned short *)(conn_stream->recv_buff.data + 2)));
+	if (msg_id != 0) {
+		tlog(TLOG_DEBUG, "quic response message id is not zero, server: %s, id: %d", server_info->ip, msg_id);
+		goto errout;
+	}
+
+	qid = htons(conn_stream->query->sid);
+	memcpy(conn_stream->recv_buff.data + 2, &qid, 2);
+	if (_dns_client_recv(server_info, conn_stream->recv_buff.data + 2, msg_len, NULL, 0) != 0) {
+		return -1;
+	}
+
+	return 0;
+errout:
+	server_info->quic_error_code = DOQ_PROTOCOL_ERROR;
+	server_info->prohibit = 1;
+	return -1;
+}
+
 static int _dns_client_process_quic_stream_read(struct dns_server_info *server_info,
 												struct dns_conn_stream *conn_stream, SSL *quic_stream)
 {
@@ -401,6 +462,8 @@ static int _dns_client_process_quic_stream_read(struct dns_server_info *server_i
 				if (stream_ret > 0) {
 					stream_ret = -1;
 				}
+			} else if (server_info->type == DNS_SERVER_QUIC) {
+				stream_ret = _dns_client_process_recv_quic(server_info, conn_stream);
 			} else {
 				stream_ret = -1;
 			}
@@ -423,29 +486,8 @@ static int _dns_client_process_quic_stream_read(struct dns_server_info *server_i
 		}
 
 		if (server_info->type == DNS_SERVER_QUIC) {
-			unsigned short qid = htons(conn_stream->query->sid);
-			if (conn_stream->recv_buff.len < 2) {
-				errno = EAGAIN;
-				continue;
-			}
-
-			int msg_len = ntohs(*((unsigned short *)(conn_stream->recv_buff.data)));
-			if (msg_len <= 0 || msg_len >= DNS_IN_PACKSIZE) {
-				break;
-			}
-
-			if (msg_len > conn_stream->recv_buff.len - 2) {
-				errno = EAGAIN;
-				continue;
-			}
-
-			memcpy(conn_stream->recv_buff.data + 2, &qid, 2);
-			if (_dns_client_recv(server_info, conn_stream->recv_buff.data + 2, conn_stream->recv_buff.len - 2,
-								 &server_info->addr, server_info->ai_addrlen) != 0) {
-				break;
-			}
-			stream_ret = 0;
-			break;
+			/* Wait for STREAM FIN, then validate the 2-octet length prefix exactly. */
+			continue;
 		}
 
 		stream_ret = -1;
@@ -651,6 +693,9 @@ int _dns_client_process_quic(struct dns_server_info *server_info, struct epoll_e
 			return ret;
 		}
 
+		/* RFC 9250 section 4.4: track time since last packet from server. */
+		time(&server_info->last_recv);
+
 		if (_dns_client_process_quic_poll(server_info) != 0) {
 			goto errout;
 		}
@@ -771,6 +816,23 @@ int _dns_client_send_quic_data(struct dns_query_struct *query, struct dns_server
 	int ret = 0;
 
 	_dns_client_conn_server_streams_free(server_info, query);
+
+	/* Avoid sending on a connection that is about to hit OpenSSL's idle timeout. */
+	if (server_info->type == DNS_SERVER_QUIC || server_info->type == DNS_SERVER_HTTP3) {
+		time_t now = 0;
+		int idle_timeout = 0;
+		time(&now);
+		pthread_mutex_lock(&server_info->lock);
+		idle_timeout = (server_info->status == DNS_SERVER_STATUS_CONNECTED &&
+						now - server_info->last_recv >= DNS_QUIC_IDLE_TIMEOUT - 1);
+		pthread_mutex_unlock(&server_info->lock);
+		if (idle_timeout) {
+			tlog(TLOG_DEBUG, "quic server %s idle timeout, reconnect.", server_info->ip);
+			_dns_client_close_socket_ext(server_info, 1);
+			errno = ECONNRESET;
+			return -1;
+		}
+	}
 
 	if (server_info->ssl == NULL) {
 		tlog(TLOG_DEBUG, "ssl is invalid, server %s", server_info->ip);

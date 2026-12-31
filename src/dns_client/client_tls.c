@@ -88,7 +88,17 @@ int _ssl_shutdown(struct dns_server_info *server)
 		return SSL_ERROR_SYSCALL;
 	}
 
-	ret = SSL_shutdown(server->ssl);
+#if defined(OSSL_QUIC1_VERSION) && !defined(OPENSSL_NO_QUIC)
+	if (server->type == DNS_SERVER_QUIC && server->quic_error_code != DOQ_NO_ERROR) {
+		SSL_SHUTDOWN_EX_ARGS args = {0};
+		args.quic_error_code = server->quic_error_code;
+		ret = SSL_shutdown_ex(server->ssl, 0, &args, sizeof(args));
+		server->quic_error_code = DOQ_NO_ERROR;
+	} else
+#endif
+	{
+		ret = SSL_shutdown(server->ssl);
+	}
 	pthread_mutex_unlock(&server->lock);
 	return ret;
 }
@@ -1141,6 +1151,15 @@ int _dns_client_process_tls(struct dns_server_info *server_info, struct epoll_ev
 			tlog(TLOG_DEBUG, "ALPN negotiated: %s", server_info->alpn_selected);
 		} else {
 			safe_strncpy(server_info->alpn_selected, "http/1.1", sizeof(server_info->alpn_selected));
+		}
+
+		/* RFC 9250 section 4.1: DoQ requires ALPN "doq". */
+		if (server_info->type == DNS_SERVER_QUIC &&
+			(alpn_data == NULL || alpn_len != sizeof("doq") - 1 || memcmp(alpn_data, "doq", sizeof("doq") - 1) != 0)) {
+			server_info->prohibit = 1;
+			pthread_mutex_unlock(&server_info->lock);
+			tlog(TLOG_WARN, "quic server %s:%d ALPN is not doq, prohibit.", server_info->ip, server_info->port);
+			goto errout;
 		}
 
 		server_info->status = DNS_SERVER_STATUS_CONNECTED;
