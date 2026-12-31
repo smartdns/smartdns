@@ -369,6 +369,50 @@ errout:
 #endif
 }
 
+int _dns_client_process_recv_quic(struct dns_server_info *server_info, struct dns_conn_stream *conn_stream)
+{
+	unsigned short net_msg_len = 0;
+	unsigned short qid = 0;
+	int msg_len = 0;
+
+	if (server_info == NULL || conn_stream == NULL || conn_stream->query == NULL) {
+		return -1;
+	}
+
+	if (conn_stream->recv_buff.len < 0 || conn_stream->recv_buff.len > DNS_TCP_BUFFER) {
+		return -1;
+	}
+
+	if (conn_stream->recv_buff.len < (int)sizeof(net_msg_len)) {
+		errno = EAGAIN;
+		return 1;
+	}
+
+	memcpy(&net_msg_len, conn_stream->recv_buff.data, sizeof(net_msg_len));
+	msg_len = ntohs(net_msg_len);
+	if (msg_len <= 0 || msg_len >= DNS_IN_PACKSIZE) {
+		tlog(TLOG_DEBUG, "quic response length is invalid, len = %d", msg_len);
+		return -1;
+	}
+
+	if (msg_len > conn_stream->recv_buff.len - (int)sizeof(net_msg_len)) {
+		errno = EAGAIN;
+		return 1;
+	}
+
+	qid = htons(conn_stream->query->sid);
+	if (msg_len >= (int)sizeof(qid)) {
+		memcpy(conn_stream->recv_buff.data + sizeof(net_msg_len), &qid, sizeof(qid));
+	}
+
+	if (_dns_client_recv(server_info, conn_stream->recv_buff.data + sizeof(net_msg_len), msg_len, &server_info->addr,
+						 server_info->ai_addrlen) != 0) {
+		return -1;
+	}
+
+	return 0;
+}
+
 #if defined(OSSL_QUIC1_VERSION) && !defined (OPENSSL_NO_QUIC)
 static int _dns_client_process_quic_stream_read(struct dns_server_info *server_info,
 												struct dns_conn_stream *conn_stream, SSL *quic_stream)
@@ -391,6 +435,7 @@ static int _dns_client_process_quic_stream_read(struct dns_server_info *server_i
 			}
 
 			tlog(TLOG_ERROR, "recv failed, %s", strerror(errno));
+			stream_ret = -1;
 			break;
 		}
 
@@ -423,29 +468,11 @@ static int _dns_client_process_quic_stream_read(struct dns_server_info *server_i
 		}
 
 		if (server_info->type == DNS_SERVER_QUIC) {
-			unsigned short qid = htons(conn_stream->query->sid);
-			if (conn_stream->recv_buff.len < 2) {
-				errno = EAGAIN;
-				continue;
-			}
-
-			int msg_len = ntohs(*((unsigned short *)(conn_stream->recv_buff.data)));
-			if (msg_len <= 0 || msg_len >= DNS_IN_PACKSIZE) {
+			stream_ret = _dns_client_process_recv_quic(server_info, conn_stream);
+			if (stream_ret <= 0) {
 				break;
 			}
-
-			if (msg_len > conn_stream->recv_buff.len - 2) {
-				errno = EAGAIN;
-				continue;
-			}
-
-			memcpy(conn_stream->recv_buff.data + 2, &qid, 2);
-			if (_dns_client_recv(server_info, conn_stream->recv_buff.data + 2, conn_stream->recv_buff.len - 2,
-								 &server_info->addr, server_info->ai_addrlen) != 0) {
-				break;
-			}
-			stream_ret = 0;
-			break;
+			continue;
 		}
 
 		stream_ret = -1;

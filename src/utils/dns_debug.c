@@ -69,6 +69,10 @@ int dns_packet_save(const char *dir, const char *type, const char *from, const v
 	struct timeval tm_val;
 	struct stat sb;
 
+	if (dir == NULL || type == NULL || from == NULL || packet == NULL || packet_len <= 0) {
+		return -1;
+	}
+
 	if (stat(dir, &sb) != 0) {
 		mkdir(dir, 0750);
 	}
@@ -103,14 +107,21 @@ int dns_packet_save(const char *dir, const char *type, const char *from, const v
 		goto out;
 	}
 
+	uint32_t magic = htonl(PACKET_MAGIC);
+	uint32_t len_in_h = htonl((uint32_t)packet_len);
+	size_t meta_len = 1 + sizeof(magic) + sizeof(len_in_h);
+	size_t remaining = (size_t)PACKET_BUF_SIZE - (size_t)data_len;
+	if (remaining < meta_len || (size_t)packet_len > remaining - meta_len) {
+		tlog(TLOG_DEBUG, "packet is too large to save, len = %d", packet_len);
+		goto out;
+	}
+
 	data[data_len] = 0;
 	data_len++;
-	uint32_t magic = htonl(PACKET_MAGIC);
 	memcpy(data + data_len, &magic, sizeof(magic));
 	data_len += sizeof(magic);
-	int len_in_h = htonl(packet_len);
 	memcpy(data + data_len, &len_in_h, sizeof(len_in_h));
-	data_len += 4;
+	data_len += sizeof(len_in_h);
 	memcpy(data + data_len, packet, packet_len);
 	data_len += packet_len;
 
