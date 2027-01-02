@@ -62,8 +62,22 @@ override CFLAGS +=-Iinclude
 override CFLAGS += -DBASE_FILE_NAME='"$(notdir $<)"'
 override CFLAGS += $(EXTRA_CFLAGS)
 
+ifndef VER
+ ifneq ($(wildcard ../package/version.sh),)
+  VER := $(shell sh ../package/version.sh)
+ endif
+endif
+
 ifdef VER
  override CFLAGS += -DSMARTDNS_VERION='"$(VER)"'
+endif
+
+ifneq ($(wildcard ../package/version.sh),)
+ SMARTDNS_BRANCH_VERSION := $(shell sh ../package/version.sh --branch)
+endif
+
+ifdef SMARTDNS_BRANCH_VERSION
+ override CFLAGS += -DSMARTDNS_BRANCH_VERSION='"$(SMARTDNS_BRANCH_VERSION)"'
 endif
 
 HAS_GIT := $(shell command -v git 2> /dev/null)
@@ -71,13 +85,13 @@ ifndef NO_GIT_VER
  ifdef HAS_GIT
   IS_GIT_REPO := $(shell git rev-parse --is-inside-work-tree 2>/dev/null)
   ifdef IS_GIT_REPO
-   override COMMIT_VERION = $(shell git describe --tags --always --dirty)
+   override COMMIT_VERION = $(shell git describe --tags --match 'Release*' --always --dirty 2>/dev/null)
   endif
  endif
 endif
 
 ifdef COMMIT_VERION
- override CFLAGS += -DCOMMIT_VERION='"$(shell git describe --tags --always --dirty)"'
+ override CFLAGS += -DCOMMIT_VERION='"$(COMMIT_VERION)"'
 endif
 
 CXXFLAGS=-O2 -g -Wall -std=c++11 

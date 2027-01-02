@@ -16,7 +16,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 CURR_DIR=$(cd $(dirname $0);pwd)
 
-VER="`date +"1.%Y.%m.%d-%H%M"`"
+. "$CURR_DIR/../version.sh"
+VER="$(smartdns_package_version)"
 SMARTDNS_DIR=$CURR_DIR/../../
 PO2LMO=
 

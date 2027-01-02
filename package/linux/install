@@ -15,8 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-INST_DIR=$(cd $(dirname $0);pwd)
-ISWSL=1 # 1 means not WSL, 0 means wsl 
+INST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 showhelp()
 {
@@ -31,62 +30,76 @@ showhelp()
 
 start_service()
 {
-	if [ $ISSYSTEMD -ne 0 ]; then
-		chkconfig smartdns on >/dev/null 2>&1
-		service smartdns start
-		return $?
+	if [ -n "$PREFIX" ]; then
+		return 0
 	fi
 
-	systemctl daemon-reload
-	systemctl enable smartdns
-	systemctl start smartdns
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl daemon-reload
+		systemctl enable smartdns.service
+		systemctl restart smartdns.service
+	elif command -v service >/dev/null 2>&1; then
+		service smartdns start
+	fi
 }
 
 stop_service()
 {
-	if [ $ISSYSTEMD -ne 0 ]; then
-		service smartdns stop
-		chkconfig smartdns off >/dev/null 2>&1
+	if [ -n "$PREFIX" ]; then
 		return 0
 	fi
 
-	systemctl stop smartdns
-	systemctl disable smartdns
-
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl stop smartdns.service >/dev/null 2>&1 || true
+		systemctl disable smartdns.service >/dev/null 2>&1 || true
+	elif command -v service >/dev/null 2>&1; then
+		service smartdns stop >/dev/null 2>&1 || true
+	fi
+	if command -v chkconfig >/dev/null 2>&1; then
+		chkconfig smartdns off >/dev/null 2>&1 || true
+	fi
 	return 0
 }
 
 clean_service()
 {
-	if [ $ISSYSTEMD -ne 0 ]; then
-		return 0
+	if [ -z "$PREFIX" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl daemon-reload
 	fi
-	systemctl daemon-reload
 }
 
 get_systemd_path()
 {
-	service="`systemctl --no-legend| grep '\.service' | head -n 1 | awk '{print $1}' 2>/dev/null`"
-	SERVICE_PATH="`systemctl show $service | grep FragmentPath | awk -F'=' '{print $2}' 2>/dev/null`"
-	if [ ! -z "$SERVICE_PATH" ]; then
-		SERVICE_PATH="`dirname $SERVICE_PATH 2>/dev/null`"
-		if [ -d "$SERVICE_PATH" ]; then
-			echo "$SERVICE_PATH"
-			return 0
-		fi 
+	SYSTEM_UNIT_PATH=$(pkg-config --variable=systemdsystemunitdir systemd 2>/dev/null || true)
+	if [ -n "$SYSTEM_UNIT_PATH" ]; then
+		echo "$SYSTEM_UNIT_PATH"
+		return 0
 	fi
 
-	SERVICE_PATH="`pkg-config systemd --variable=systemdsystemunitdir 2>/dev/null`"
-	if [ ! -z "$SERVICE_PATH" ]; then
-		if [ -d "$SERVICE_PATH" ]; then
-			echo "$SERVICE_PATH"
+	for SYSTEM_UNIT_PATH in /usr/lib/systemd/system /lib/systemd/system; do
+		if [ -d "$PREFIX$SYSTEM_UNIT_PATH" ]; then
+			echo "$SYSTEM_UNIT_PATH"
 			return 0
-		fi 
+		fi
+	done
+
+	if [ -n "$PREFIX" ]; then
+		for SYSTEM_UNIT_PATH in /usr/lib/systemd/system /lib/systemd/system; do
+			if [ -d "$SYSTEM_UNIT_PATH" ]; then
+				echo "$SYSTEM_UNIT_PATH"
+				return 0
+			fi
+		done
+		echo "/lib/systemd/system"
+		return 0
 	fi
 
-	SERVICE_PATH="/lib/systemd/system"
-	if [ -d "$SERVICE_PATH" ]; then
-		echo "$SERVICE_PATH"
+	if [ -d /usr/lib/systemd/system ]; then
+		echo "/usr/lib/systemd/system"
+		return 0
+	fi
+	if [ -d /lib/systemd/system ]; then
+		echo "/lib/systemd/system"
 		return 0
 	fi
 
@@ -95,79 +108,45 @@ get_systemd_path()
 
 install_files()
 {
-	install -v -d $SMARTDNS_CONF_DIR
-	if [ $? -ne 0 ]; then
-		return 1
-	fi
-
-	install -v -d $SMARTDNS_UI_WWWROOT
-	if [ $? -ne 0 ]; then
-		return 1
-	fi
-
-	install -v -d $SMARTDNS_PLUIGN_DIR
-	if [ $? -ne 0 ]; then
-		return 1
-	fi
-
-	install -v -t $SMARTDNS_PLUIGN_DIR $INST_DIR/usr/local/lib/smartdns/smartdns_ui.so
-	if [ $? -ne 0 ]; then
-		echo "smartdns-ui plugin not found, skipping copy."
-	fi
+	install -v -d "$SMARTDNS_CONF_DIR" "$SMARTDNS_DEFAULT_DIR" "$SMARTDNS_INIT_DIR" \
+		"$SMARTDNS_UI_WWWROOT" "$SMARTDNS_PLUIGN_DIR" "$SMARTDNS_SBIN_DIR" || return 1
 
 	if [ -d "$INST_DIR/usr/local/lib/smartdns" ]; then
-		cp $INST_DIR/usr/local/lib/smartdns/* $SMARTDNS_PLUIGN_DIR/ -a
-		if [ $? -ne 0 ]; then
-			echo "Failed to copy smartdns library files."
+		cp -a "$INST_DIR/usr/local/lib/smartdns/." "$SMARTDNS_PLUIGN_DIR/" || {
+			echo "Failed to copy smartdns plugin and libraries."
 			return 1
-		fi
+		}
 	fi
 
-	if [ -d "$INST_DIR/usr/share/smartdns/wwwroot/" ]; then
-		cp $INST_DIR/usr/share/smartdns/wwwroot/* $SMARTDNS_UI_WWWROOT/ -a
-		if [ $? -ne 0 ]; then
+	if [ -d "$INST_DIR/usr/share/smartdns/wwwroot" ]; then
+		cp -a "$INST_DIR/usr/share/smartdns/wwwroot/." "$SMARTDNS_UI_WWWROOT/" || {
 			echo "Failed to copy smartdns-webui files."
 			return 1
-		fi
+		}
 	fi
 
-	cp $INST_DIR/usr/sbin/smartdns $PREFIX/usr/sbin -a
-	if [ $? -ne 0 ]; then
+	if [ ! -f "$INST_DIR/usr/sbin/smartdns" ]; then
+		echo "smartdns binary not found."
 		return 1
 	fi
-	chmod +x $PREFIX/usr/sbin/smartdns
+	install -v -m 0755 "$INST_DIR/usr/sbin/smartdns" "$SMARTDNS_SBIN_DIR/smartdns" || return 1
 
-	if [ -e "$PREFIX$SMARTDNS_CONF_DIR/smartdns.conf" ]; then
-		cp $INST_DIR/etc/smartdns/smartdns.conf $PREFIX$SMARTDNS_CONF_DIR/smartdns.conf.pkg
-	else 
-		install -v -m 0640 -t  $PREFIX$SMARTDNS_CONF_DIR $INST_DIR/etc/smartdns/smartdns.conf
-		if [ $? -ne 0 ]; then
-			return 1
-		fi
+	if [ -e "$SMARTDNS_CONF_DIR/smartdns.conf" ]; then
+		cp "$INST_DIR/etc/smartdns/smartdns.conf" "$SMARTDNS_CONF_DIR/smartdns.conf.pkg" || return 1
+	else
+		install -v -m 0640 "$INST_DIR/etc/smartdns/smartdns.conf" "$SMARTDNS_CONF_DIR/smartdns.conf" || return 1
 	fi
 
-	install -v -m 0640 -t  $PREFIX/etc/default $INST_DIR/etc/default/smartdns
-	if [ $? -ne 0 ]; then
-		return 1
-	fi
-	
-	install -v -m 0755 -t $SMARTDNS_INIT_DIR $INST_DIR/etc/init.d/smartdns 
-	if [ $? -ne 0 ]; then
-		if [ $ISSYSTEMD -ne 0 ]; then
-			return 1
-		fi
-	fi
+	install -v -m 0640 "$INST_DIR/etc/default/smartdns" "$SMARTDNS_DEFAULT_DIR/smartdns" || return 1
+	install -v -m 0755 "$INST_DIR/etc/init.d/smartdns" "$SMARTDNS_INIT_DIR/smartdns" || return 1
 
-	if [ $ISSYSTEMD -eq 0 ]; then
-		SYSTEM_UNIT_PATH="`get_systemd_path`"
-		if [ -z "$SYSTEM_UNIT_PATH" ]; then
-			echo "cannot find systemd path"
-			return 1
-		fi
-		install -v -m 0644 -t $PREFIX$SYSTEM_UNIT_PATH $INST_DIR/systemd/smartdns.service 
-		if [ $? -ne 0 ]; then
-			return 1
-		fi
+	SYSTEM_UNIT_PATH=$(get_systemd_path)
+	if [ -n "$SYSTEM_UNIT_PATH" ]; then
+		install -v -d "$PREFIX$SYSTEM_UNIT_PATH" || return 1
+		install -v -m 0644 "$INST_DIR/systemd/smartdns.service" \
+			"$PREFIX$SYSTEM_UNIT_PATH/smartdns.service" || return 1
+	else
+		echo "warning: systemd unit directory not found; smartdns.service was not installed."
 	fi
 
 	return 0
@@ -178,24 +157,19 @@ uninstall_smartdns()
 	if [ -z "$PREFIX" ]; then
 		stop_service 2>/dev/null
 	fi	
-	rmdir $PREFIX$SMARTDNS_CONF_DIR 2>/dev/null
-	rm -f $PREFIX/usr/sbin/smartdns
-	rm -f $PREFIX/etc/default/smartdns
-	rm -f $PREFIX/etc/init.d/smartdns
-	rm -fr $PREFIX/usr/share/smartdns/wwwroot
-	rmdir $PREFIX/usr/share/smartdns 2>/dev/null
-	rm -fr $PREFIX/usr/local/lib/smartdns 2>/dev/null
+	rm -f "$SMARTDNS_SBIN_DIR/smartdns"
+	rm -f "$SMARTDNS_DEFAULT_DIR/smartdns"
+	rm -f "$SMARTDNS_INIT_DIR/smartdns"
+	rm -fr "$SMARTDNS_UI_WWWROOT"
+	rmdir "$PREFIX/usr/share/smartdns" 2>/dev/null || true
+	rm -fr "$SMARTDNS_PLUIGN_DIR" 2>/dev/null || true
 
-	if [ $ISWSL -eq 0 ]; then
-		sed -i '\#%sudo ALL=NOPASSWD: /etc/init.d/smartdns#d' /etc/sudoers 2>/dev/null
+	SYSTEM_UNIT_PATH=$(get_systemd_path)
+	if [ -n "$SYSTEM_UNIT_PATH" ]; then
+		rm -f "$PREFIX$SYSTEM_UNIT_PATH/smartdns.service"
 	fi
 
-	if [ $ISSYSTEMD -eq 0 ]; then
-		SYSTEM_UNIT_PATH="`get_systemd_path`"
-		if [ ! -z "$SYSTEM_UNIT_PATH" ]; then
-			rm -f $PREFIX$SYSTEM_UNIT_PATH/smartdns.service
-		fi
-	fi
+	rmdir "$SMARTDNS_CONF_DIR" 2>/dev/null || true
 
 	if [ -z "$PREFIX" ]; then
 		clean_service
@@ -205,30 +179,20 @@ uninstall_smartdns()
 
 install_smartdns()
 {
-	local ret
-
-	which smartdns >/dev/null 2>&1
-	if [ $? -eq 0 ]; then
+	if [ -z "$PREFIX" ] && command -v smartdns >/dev/null 2>&1; then
 		echo "Already installed."
 		return 1
 	fi
 
 	install_files
-	ret=$?
-	if [ $ret -ne 0 ]; then
+	RET=$?
+	if [ $RET -ne 0 ]; then
 		uninstall_smartdns
-		return $ret
+		return $RET
 	fi
 
 	if [ -z "$PREFIX" ]; then
 		start_service
-	fi
-
-	if [ $ISWSL -eq 0 ]; then
-		grep "%sudo ALL=NOPASSWD: /etc/init.d/smartdns" /etc/sudoers >/dev/null 2>&1
-		if [ $? -ne 0 ]; then
-			echo "%sudo ALL=NOPASSWD: /etc/init.d/smartdns" >> /etc/sudoers
-		fi
 	fi
 
 	return 0
@@ -236,27 +200,25 @@ install_smartdns()
 
 init_dir()
 {
-	local ID=`id -u`
+	ID=$(id -u)
 	if [ $ID -ne 0 ]; then
 		echo "Please run as root."
 		return 1
 	fi
 
-	SMARTDNS_CONF_DIR=$PREFIX/etc/smartdns
-	SMARTDNS_INIT_DIR=$PREFIX/etc/init.d
-	SMARTDNS_UI_WWWROOT=$PREFIX/usr/share/smartdns/wwwroot
-	SMARTDNS_PLUIGN_DIR=$PREFIX/usr/local/lib/smartdns
-
-	which systemctl >/dev/null 2>&1
-	ISSYSTEMD="$?"
-	# Running under WSL (Windows Subsystem for Linux)?
-	cat /proc/version | grep -E '[Mm]icrosoft' >/dev/null 2>&1; 
-	if [ $? -eq 0 ]; then
-		ISSYSTEMD=1
-		ISWSL=0
+	PREFIX=${PREFIX%/}
+	if [ "$PREFIX" = "/" ]; then
+		PREFIX=""
 	fi
 
-	cd $INST_DIR
+	SMARTDNS_CONF_DIR="$PREFIX/etc/smartdns"
+	SMARTDNS_DEFAULT_DIR="$PREFIX/etc/default"
+	SMARTDNS_INIT_DIR="$PREFIX/etc/init.d"
+	SMARTDNS_UI_WWWROOT="$PREFIX/usr/share/smartdns/wwwroot"
+	SMARTDNS_PLUIGN_DIR="$PREFIX/usr/local/lib/smartdns"
+	SMARTDNS_SBIN_DIR="$PREFIX/usr/sbin"
+
+	cd "$INST_DIR" || return 1
 }
 
 main()
@@ -294,7 +256,7 @@ main()
   		esac
 	done
 
-	init_dir
+	init_dir || return 1
 
 	if [ -z "$ACTION" ]; then
 		showhelp
@@ -316,7 +278,7 @@ main()
 
 }
 
-main $@
+main "$@"
 exit $?
 
 

@@ -106,8 +106,13 @@ static void _smartdns_get_version(char *str_ver, int str_ver_len)
 #else
 	struct tm tm;
 	get_compiled_time(&tm);
+#ifdef SMARTDNS_BRANCH_VERSION
+	snprintf(str_ver, str_ver_len, "1.%.4d%.2d%.2d-%.2d%.2d-%s%s", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+			 tm.tm_hour, tm.tm_min, SMARTDNS_BRANCH_VERSION, commit_ver);
+#else
 	snprintf(str_ver, str_ver_len, "1.%.4d%.2d%.2d-%.2d%.2d%s", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
 			 tm.tm_hour, tm.tm_min, commit_ver);
+#endif
 #endif
 }
 

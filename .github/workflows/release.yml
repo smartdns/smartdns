@@ -237,7 +237,7 @@ jobs:
       - name: Build All Targets
         run: |
           # 1. Determine release version
-          export RELEASE_VERSION="$(date +"1.%Y.%m.%d-%H%M")"
+          export RELEASE_VERSION="$(sh ./package/version.sh)"
           
           echo "Building Version: ${RELEASE_VERSION}"
           
@@ -248,8 +248,8 @@ jobs:
 
           ORIG_PATH="$PATH"
           CURR_DIR=$(cd $(dirname $0);pwd)
-          VER="${RELEASE_VERSION:-$(date +"1.%Y.%m.%d-%H%M")}"
           CODE_DIR=$(pwd)
+          VER="${RELEASE_VERSION:-$(sh "$CODE_DIR/package/version.sh")}"
 
           build()
           {

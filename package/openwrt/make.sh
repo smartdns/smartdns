@@ -16,7 +16,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 CURR_DIR=$(cd $(dirname $0);pwd)
 
-VER="`date +"1.%Y.%m.%d-%H%M"`"
+. "$CURR_DIR/../version.sh"
+VER="$(smartdns_package_version)"
 SMARTDNS_DIR=$CURR_DIR/../../
 SMARTDNS_CP=$SMARTDNS_DIR/package/copy-smartdns.sh
 SMARTDNS_BIN=$SMARTDNS_DIR/src/smartdns
@@ -115,7 +116,7 @@ build()
 	if [ $? -eq 0 ]; then
 		echo "apk tool found. Version:"
 		apk --version || true
-		APK_VER="`echo $VER | sed 's/[-]/-r/'`"
+		APK_VER="$(smartdns_apk_version "$VER")"
 		ARCH="`echo $ARCH | sed 's/all/noarch/g'`"
 		echo "Building apk package for arch: $ARCH to $OUTPUTDIR/smartdns.$VER.$FILEARCH.apk..."
 		# mkpkg has no owner option: it takes the names from /etc/passwd and

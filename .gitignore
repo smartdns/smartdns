@@ -15,6 +15,7 @@ target
 # Release build files and scripts
 build-static.sh
 smartdns-*
+!smartdns-webui/
 *.ipk
 *.apk
 *.deb

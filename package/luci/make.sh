@@ -16,7 +16,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 CURR_DIR=$(cd "$(dirname "$0")" && pwd) || exit
 
-VER="`date +"1.%Y.%m.%d-%H%M"`"
+. "$CURR_DIR/../version.sh"
+VER="$(smartdns_package_version)"
 SMARTDNS_DIR=$CURR_DIR/../../
 PO2LMO=
 
@@ -83,7 +84,7 @@ build()
 	tar zcf "$OUTPUTDIR/luci-app-smartdns.$VER.$FILEARCH.ipk" --owner=0 --group=0 ./control.tar.gz ./data.tar.gz ./debian-binary
 
 	if command -v apk >/dev/null 2>&1; then
-		APK_VER="`echo $VER | sed 's/[-]/-r/'`"
+		APK_VER="$(smartdns_apk_version "$VER")"
 		ARCH="`echo $ARCH | sed 's/all/noarch/g'`"
 		# mkpkg has no owner option: it takes the names from /etc/passwd and
 		# /etc/group below --root. Name the building user root.

@@ -15,7 +15,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 CURR_DIR=$(cd $(dirname $0);pwd)
-VER="`date +"1.%Y.%m.%d-%H%M"`"
+. "$CURR_DIR/../version.sh"
+VER="$(smartdns_package_version)"
 SMARTDNS_DIR=$CURR_DIR/../../
 SMARTDNS_CP=$SMARTDNS_DIR/package/copy-smartdns.sh
 SMARTDNS_BIN=$SMARTDNS_DIR/src/smartdns

@@ -64,6 +64,7 @@ const HTTP_SERVER_DEFAULT_USERNAME: &str = "admin";
 const HTTP_SERVER_DEFAULT_WWW_ROOT: &str = "/usr/share/smartdns/wwwroot";
 const HTTP_SERVER_DEFAULT_IPV6: &str = "http://[::]:6080";
 const HTTP_SERVER_DEFAULT_IP: &str = "http://0.0.0.0:6080";
+const TOKEN_CONFIG_KEY: &str = "smartdns-token";
 
 #[derive(Clone)]
 pub struct HttpServerConfig {
@@ -71,6 +72,7 @@ pub struct HttpServerConfig {
     pub http_root: String,
     pub username: String,
     pub password: String,
+    pub token: Option<String>,
     pub token_expired_time: u32,
     pub enable_cors: bool,
     pub enable_terminal: bool,
@@ -89,6 +91,7 @@ impl HttpServerConfig {
             http_root: HTTP_SERVER_DEFAULT_WWW_ROOT.to_string(),
             username: HTTP_SERVER_DEFAULT_USERNAME.to_string(),
             password: utils::hash_password(HTTP_SERVER_DEFAULT_PASSWORD, Some(1000)).unwrap(),
+            token: None,
             token_expired_time: 600,
             enable_cors: false,
             enable_terminal: false,
@@ -127,6 +130,11 @@ impl HttpServerConfig {
             self.username = username;
         }
 
+        self.token = data_server
+            .get_server_config(TOKEN_CONFIG_KEY)
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+
         if let Some(enable_cors) = data_server.get_server_config("smartdns-ui.enable-cors") {
             if enable_cors.eq_ignore_ascii_case("yes") || enable_cors.eq_ignore_ascii_case("true") {
                 self.enable_cors = true;
@@ -148,6 +156,26 @@ impl HttpServerConfig {
 
         Ok(())
     }
+
+    pub fn token_matches(&self, token: &str) -> bool {
+        self.token
+            .as_deref()
+            .map(|configured| constant_time_eq(configured.as_bytes(), token.as_bytes()))
+            .unwrap_or(false)
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    let mut diff = left.len() ^ right.len();
+    let len = left.len().max(right.len());
+
+    for index in 0..len {
+        let left_byte = left.get(index).copied().unwrap_or(0);
+        let right_byte = right.get(index).copied().unwrap_or(0);
+        diff |= (left_byte ^ right_byte) as usize;
+    }
+
+    diff == 0
 }
 
 pub struct HttpServerControl {
@@ -494,6 +522,10 @@ impl HttpServer {
 
         let token = token.unwrap();
         let conf = self.conf.lock().unwrap();
+        if conf.token_matches(token.as_str()) {
+            return Ok(true);
+        }
+
         let jwt = Jwt::new(&conf.username, &conf.password, "", conf.token_expired_time);
         if !jwt.is_token_valid(token.as_str()) {
             return Ok(false);

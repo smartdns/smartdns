@@ -300,7 +300,7 @@ const struct config_item *smartdns_config_item(void)
 
 static int _conf_value_handler(const char *key, const char *value)
 {
-	if (strstr(key, ".") == NULL) {
+	if (strcmp(key, "smartdns-token") != 0 && strstr(key, ".") == NULL) {
 		return -1;
 	}
 

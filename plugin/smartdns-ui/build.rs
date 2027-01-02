@@ -17,7 +17,7 @@ impl bindgen::callbacks::ParseCallbacks for IgnoreMacros {
 
 fn get_git_commit_version() {
     let result = std::process::Command::new("git")
-        .args(&["describe", "--tags", "--always", "--dirty"])
+        .args(&["describe", "--tags", "--match", "Release*", "--always", "--dirty"])
         .output();
 
     let git_version = match result {

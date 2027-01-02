@@ -32,9 +32,28 @@ pub struct AuthUser {
 }
 
 #[derive(Debug)]
+pub enum AuthRequest {
+    User(AuthUser),
+    Token(String),
+}
+
+#[derive(Debug)]
 pub struct TokenResponse {
     pub token: String,
     pub expires_in: String,
+}
+
+pub fn api_msg_parse_auth_request(data: &str) -> Result<AuthRequest, Box<dyn Error>> {
+    let v: serde_json::Value = serde_json::from_str(data)?;
+    if let Some(token) = v["token"].as_str() {
+        if token.is_empty() {
+            return Err("token is empty".into());
+        }
+
+        return Ok(AuthRequest::Token(token.to_string()));
+    }
+
+    api_msg_parse_auth(data).map(AuthRequest::User)
 }
 
 pub fn api_msg_parse_auth(data: &str) -> Result<AuthUser, Box<dyn Error>> {
@@ -84,6 +103,14 @@ pub fn api_msg_gen_auth_login(auth: &AuthUser) -> String {
     let json_str = json!({
         "username": auth.username,
         "password": auth.password,
+    });
+
+    json_str.to_string()
+}
+
+pub fn api_msg_gen_auth_token_login(token: &str) -> String {
+    let json_str = json!({
+        "token": token,
     });
 
     json_str.to_string()

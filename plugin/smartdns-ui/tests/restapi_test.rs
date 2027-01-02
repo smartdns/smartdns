@@ -91,6 +91,63 @@ fn test_rest_api_login_incorrect() {
 }
 
 #[test]
+fn test_rest_api_login_with_smartdns_token() {
+    let mut server = common::TestServer::new();
+    server.set_log_level(LogLevel::DEBUG);
+    server.enable_mock_server();
+    server.add_mock_server_conf("smartdns-token", "webui-login-secret");
+    assert!(server.start().is_ok());
+
+    let mut client = common::TestClient::new(&server.get_host());
+    let res = client.login_with_token("webui-login-secret");
+    assert!(res.is_ok());
+    let body = res.unwrap();
+    let token = http_api_msg::api_msg_parse_auth_token(&body).unwrap();
+    let claims = jsonwebtoken::dangerous::insecure_decode::<JwtClaims>(&token.token)
+        .unwrap()
+        .claims;
+    assert_eq!(claims.user, "admin");
+
+    let (code, _) = client.get("/api/auth/check").unwrap();
+    assert_eq!(code, 200);
+
+    let mut invalid_client = common::TestClient::new(&server.get_host());
+    let error = invalid_client.login_with_token("wrong-token").unwrap_err();
+    let error = http_api_msg::api_msg_parse_error(&error.to_string()).unwrap();
+    assert_eq!(error, "Incorrect token.");
+}
+
+#[test]
+fn test_rest_api_smartdns_token_access_and_cache_flush() {
+    let mut server = common::TestServer::new();
+    server.set_log_level(LogLevel::DEBUG);
+    server.enable_mock_server();
+    server.add_mock_server_conf("smartdns-token", "api-access-secret");
+    assert!(server.start().is_ok());
+
+    let mut client = common::TestClient::new(&server.get_host());
+    client.set_auth_token("api-access-secret");
+
+    let (code, _) = client.get("/api/auth/check").unwrap();
+    assert_eq!(code, 200);
+
+    let (code, body) = client.get("/api/cache/domains").unwrap();
+    assert_eq!(code, 200);
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(body["domains"].is_array());
+
+    let (code, body) = client.put("/api/cache/flush", "").unwrap();
+    assert_eq!(code, 200);
+    let count = http_api_msg::api_msg_parse_cache_number(&body).unwrap();
+    assert_eq!(count, 0);
+
+    let (code, body) = client.post("/api/auth/refresh", "").unwrap();
+    assert_eq!(code, 200);
+    let refreshed = http_api_msg::api_msg_parse_auth_token(&body).unwrap();
+    assert!(!refreshed.token.is_empty());
+}
+
+#[test]
 fn test_rest_api_change_password() {
     let mut server = common::TestServer::new();
     server.set_log_level(LogLevel::DEBUG);

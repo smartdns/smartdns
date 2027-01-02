@@ -70,6 +70,30 @@ impl TestClient {
     }
 
     #[allow(dead_code)]
+    pub fn login_with_token(&mut self, token: &str) -> Result<String, Box<dyn Error>> {
+        let url = self.url.clone() + "/api/auth/login";
+        let body = http_api_msg::api_msg_gen_auth_token_login(token);
+        let resp = self.client.post(&url).body(body).send()?;
+
+        if resp.status().as_u16() != 200 {
+            return Err(resp.text()?.into());
+        }
+
+        let text = resp.text()?;
+        let token = http_api_msg::api_msg_parse_auth_token(&text)?;
+        self.token = Some(token);
+        Ok(text)
+    }
+
+    #[allow(dead_code)]
+    pub fn set_auth_token(&mut self, token: &str) {
+        self.token = Some(http_api_msg::TokenResponse {
+            token: token.to_string(),
+            expires_in: "0".to_string(),
+        });
+    }
+
+    #[allow(dead_code)]
     pub fn logout(&mut self) -> Result<String, Box<dyn Error>> {
         let url = self.url.clone() + "/api/auth/logout";
         let resp = self.client.post(&url).send()?;

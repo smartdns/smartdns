@@ -2,8 +2,9 @@
 # Copyright (C) 2018-2025 Nick Peng (pymumu@gmail.com)
 
 CURR_DIR=$(cd $(dirname $0);pwd)
+. "$CURR_DIR/version.sh"
 WORKDIR=$CURR_DIR/target
-VER="`date +"1.%Y.%m.%d-%H%M"`"
+VER="$(smartdns_package_version)"
 CODE_DIR="$CURR_DIR/.."
 IS_BUILD_SMARTDNS=1
 OUTPUTDIR=$CURR_DIR

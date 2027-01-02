@@ -254,17 +254,21 @@ impl API {
             conf.token_expired_time,
         );
 
-        let calim = jtw.decode_token(token.as_str());
-        if calim.is_err() {
-            return unauth_response();
-        }
+        let token_new = if conf.token_matches(token.as_str()) {
+            jtw.encode_token()
+        } else {
+            let calim = jtw.decode_token(token.as_str());
+            if calim.is_err() {
+                return unauth_response();
+            }
 
-        let token_new = jtw.refresh_token(token.as_str());
-        if token_new.is_err() {
-            return unauth_response();
-        }
+            let token_new = jtw.refresh_token(token.as_str());
+            if token_new.is_err() {
+                return unauth_response();
+            }
 
-        let token_new = token_new.unwrap();
+            token_new.unwrap()
+        };
         let mut resp = API::response_build(
             StatusCode::OK,
             api_msg_auth_token(&token_new.token, &token_new.expire),
@@ -296,6 +300,10 @@ impl API {
     ///   "username": "admin"
     ///   "password": "password"
     /// }
+    /// or:
+    /// {
+    ///   "token": "configured-smartdns-token"
+    /// }
     async fn api_auth_login(
         this: Arc<HttpServer>,
         _param: APIRouteParam,
@@ -303,13 +311,13 @@ impl API {
     ) -> Result<Response<Full<Bytes>>, HttpError> {
         let is_https = this.is_https_server();
         let whole_body = String::from_utf8(req.into_body().collect().await?.to_bytes().into())?;
-        let userinfo = api_msg_parse_auth(whole_body.as_str());
-        if let Err(e) = userinfo {
+        let auth_request = api_msg_parse_auth_request(whole_body.as_str());
+        if let Err(e) = auth_request {
             return API::response_error(StatusCode::BAD_REQUEST, e.to_string().as_str());
         }
 
         let conf = this.get_conf();
-        let userinfo = userinfo.unwrap();
+        let auth_request = auth_request.unwrap();
 
         if !this.login_attempts_check() {
             return API::response_error(
@@ -318,19 +326,33 @@ impl API {
             );
         }
 
-        if userinfo.username != conf.username
-            || utils::verify_password(userinfo.password.as_str(), conf.password.as_str()) != true
-        {
-            return API::response_error(
-                StatusCode::UNAUTHORIZED,
-                "Incorrect username or password.",
-            );
-        }
+        let username = match auth_request {
+            AuthRequest::User(userinfo) => {
+                if userinfo.username != conf.username
+                    || utils::verify_password(userinfo.password.as_str(), conf.password.as_str())
+                        != true
+                {
+                    return API::response_error(
+                        StatusCode::UNAUTHORIZED,
+                        "Incorrect username or password.",
+                    );
+                }
+
+                userinfo.username
+            }
+            AuthRequest::Token(token) => {
+                if !conf.token_matches(token.as_str()) {
+                    return API::response_error(StatusCode::UNAUTHORIZED, "Incorrect token.");
+                }
+
+                conf.username.clone()
+            }
+        };
 
         this.login_attempts_reset();
 
         let jtw = Jwt::new(
-            userinfo.username.as_str(),
+            username.as_str(),
             conf.password.as_str(),
             "",
             conf.token_expired_time,

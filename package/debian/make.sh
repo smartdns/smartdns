@@ -15,7 +15,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 CURR_DIR=$(cd $(dirname $0);pwd)
-VER="`date +"1.%Y.%m.%d-%H%M"`"
+. "$CURR_DIR/../version.sh"
+VER="$(smartdns_package_version)"
 SMARTDNS_DIR=$CURR_DIR/../../
 SMARTDNS_CP=$SMARTDNS_DIR/package/copy-smartdns.sh
 SMARTDNS_BIN=$SMARTDNS_DIR/src/smartdns
@@ -47,6 +48,8 @@ build()
 	mkdir $ROOT/lib/systemd/system/ -p
 
 
+	# Match upstream Debian packaging: drop the leading "1." so apt compares
+	# the date-based version against distribution packages such as 48.3+dfsg-1.
 	pkgver=$(echo ${VER}| sed 's/^1\.//g')
 	sed -i "s/Version:.*/Version: ${pkgver}/" $ROOT/DEBIAN/control
 	sed -i "s/Architecture:.*/Architecture: $ARCH/" $ROOT/DEBIAN/control

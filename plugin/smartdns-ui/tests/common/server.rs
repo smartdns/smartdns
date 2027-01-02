@@ -231,6 +231,24 @@ impl TestSmartDnsServer {
         self.thread = Some(t);
         self.is_started = true;
         dns_log!(LogLevel::ERROR, "smartdns_server_run");
+
+        if let Some(conf) = self
+            .confs
+            .iter()
+            .find(|conf| conf.key == "smartdns-token")
+        {
+            for _ in 0..500 {
+                if Plugin::dns_conf_plugin_config("smartdns-token").as_deref()
+                    == Some(conf.value.as_str())
+                {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+
+            return Err("smartdns-token was not loaded by the mock DNS server".into());
+        }
+
         Ok(())
     }
 
